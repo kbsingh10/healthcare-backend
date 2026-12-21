@@ -1,0 +1,67 @@
+name: Backend CI/CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 15
+    env:
+      DEPLOY_DIR: /opt/healthcare-backend
+      SERVICE: healthcare-backend
+      HEALTH_URL: http://127.0.0.1:3000/api/health
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate JavaScript syntax
+        run: npm run check
+
+      - name: Run API tests
+        run: npm test
+
+      - name: Deploy backend application files
+        # The database lives in /var/lib/healthcare, outside DEPLOY_DIR, so it is never touched.
+        run: |
+          rsync -a --delete \
+            --exclude '.git' --exclude '.github' --exclude 'node_modules' \
+            --exclude 'tests' --exclude '*.db' --exclude '*.db-wal' --exclude '*.db-shm' \
+            ./ "$DEPLOY_DIR"/
+
+      - name: Install production dependencies
+        working-directory: /opt/healthcare-backend
+        run: npm ci --omit=dev
+
+      - name: Restart systemd service
+        run: sudo /usr/bin/systemctl restart "$SERVICE"
+
+      - name: Verify service status
+        run: |
+          sleep 2
+          sudo /usr/bin/systemctl is-active "$SERVICE"
+
+      - name: Test backend health endpoint
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS "$HEALTH_URL"; then echo; echo "Backend healthy"; exit 0; fi
+            echo "Attempt $i failed, retrying..."; sleep 2
+          done
+          echo "Health check failed"; sudo /usr/bin/systemctl status "$SERVICE" --no-pager || true
+          exit 1

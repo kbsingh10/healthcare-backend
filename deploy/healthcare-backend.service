@@ -1,0 +1,38 @@
+[Unit]
+Description=Healthcare Appointment & Patient Management API
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=healthcare
+Group=healthcare
+WorkingDirectory=/opt/healthcare-backend
+
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+Environment=DB_PATH=/var/lib/healthcare/healthcare.db
+# Optional file for secrets/overrides (never committed to Git). The leading "-" makes it optional.
+EnvironmentFile=-/etc/healthcare/backend.env
+
+ExecStart=/usr/bin/node src/server.js
+
+Restart=on-failure
+RestartSec=5
+
+# Logs go to the journal: sudo journalctl -u healthcare-backend -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=healthcare-backend
+
+# Hardening: the service may only write to the database directory
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/healthcare
+
+[Install]
+WantedBy=multi-user.target

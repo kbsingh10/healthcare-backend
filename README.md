@@ -1,176 +1,200 @@
-# Healthcare Appointment & Patient Management System — Backend
+# Healthcare Appointment System — Backend (v1)
 
-Node.js + Express API with SQLite. Deployed on an Ubuntu VM behind Nginx, managed by systemd, and delivered by GitHub Actions on a self-hosted runner.
+Node.js + Express API with SQLite. Runs on an Ubuntu VM behind Nginx, managed by systemd, deployed by GitHub Actions on a self-hosted runner.
 
-The React frontend lives in the companion repo **healthcare-frontend**. This README covers the whole system (architecture, server setup, deployment, testing, troubleshooting).
-
-> All patient data is fictional. No real patient records are used.
+Frontend repo: **healthcare-frontend**. All patient data is fictional.
 
 ## Architecture
 
 ```
-            Patient / Admin
-                   |
-              Web Browser
-                   |
-              NGINX :80
-         +---------+----------+
-         |                    |
-   React build           /api/ requests
- /var/www/healthcare-       |
-      frontend              v
-                    Node.js + Express
-                   127.0.0.1:3000 (loopback only)
-                   /opt/healthcare-backend
-                            |
-                         SQLite
-                  /var/lib/healthcare/healthcare.db
+Browser → Nginx :80 ─┬─ /      → React build   (/var/www/healthcare-frontend)
+                     └─ /api/  → Node.js API   (127.0.0.1:3000, /opt/healthcare-backend)
+                                      └─ SQLite (/var/lib/healthcare/healthcare.db)
 
-  GitHub repos -> GitHub Actions -> self-hosted runner (on the VM) -> deploy
+GitHub push → GitHub Actions → self-hosted runner (on the VM) → deploy
 ```
 
-| Path | Purpose | Owner |
-|---|---|---|
-| `/var/www/healthcare-frontend` | React production build served by Nginx | `github-runner:www-data` (755) |
-| `/opt/healthcare-backend` | Backend code (replaced on every deploy) | `github-runner:healthcare` (750) |
-| `/var/lib/healthcare` | SQLite database, **outside** the deploy dir | `healthcare:healthcare` (750) |
+> 📷 Screenshot: architecture diagram (draw.io or Excalidraw).
 
-## Database design
+---
 
+## Part A — Infrastructure setup
+
+### A1. Tools on your Mac
+Install **VirtualBox** and **Vagrant**.
+
+### A2. Create the VM
+`Vagrantfile`:
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "ubuntu/jammy64"
+  config.vm.hostname = "healthcare"
+  config.vm.network "private_network", ip: "192.168.56.10"
+  config.vm.network "public_network"      # bridged, so your phone can reach it
+  config.vm.provider "virtualbox" do |vb|
+    vb.cpus = 2
+    vb.memory = 2048
+  end
+end
 ```
-doctors 1 ──< appointments >── 1 patients
+
+```bash
+vagrant up
+vagrant ssh
+ip -4 -o addr show        # note the LAN IP (192.168.x.x)
 ```
 
-| Table | Columns |
-|---|---|
-| `doctors` | `id` PK, `name`, `specialization`, `experience`, `consultation_fee`, `availability` (`Available`/`Unavailable`), `available_days`, `time_slots` |
-| `patients` | `id` PK, `name`, `email` UNIQUE, `phone` |
-| `appointments` | `id` PK, `patient_id` FK→patients, `doctor_id` FK→doctors, `appointment_date`, `appointment_time`, `reason`, `status` (`Pending`/`Confirmed`/`Cancelled`/`Completed`), `created_at` |
+> 📷 Screenshot: `vagrant up` finished, and the `ip` output.
 
-`available_days` and `time_slots` are comma-separated lists on `doctors` (to satisfy the "available days / time slots" requirement without extra tables).
+### A3. Get the code onto the VM
+```bash
+git clone git@github.com:<you>/healthcare-backend.git
+git clone git@github.com:<you>/healthcare-frontend.git
+```
+(Set up Git first: `git config --global user.name "…"` and `user.email "…"`, add your SSH key to GitHub, test with `ssh -T git@github.com`.)
 
-Duplicate prevention is enforced **in the database**, not just in code:
+### A4. Prepare the server (run once)
+```bash
+sudo RUNNER_USER=vagrant bash healthcare-backend/deploy/setup-server.sh
+sudo bash healthcare-frontend/deploy/setup-nginx.sh
+```
+This installs Node 22, Nginx and tools; creates the `healthcare` service user; creates the three folders with correct owners; installs the systemd service; allows the runner to restart only the app and reload Nginx; opens only ports 22 and 80.
 
+Check:
+```bash
+ls -ld /var/www/healthcare-frontend /opt/healthcare-backend /var/lib/healthcare
+sudo ufw status
+sudo nginx -t
+```
+
+> 📷 Screenshot: the three folders with owners, and `ufw status` (only 22 and 80).
+
+### A5. Install the GitHub runner (one per repo)
+GitHub → repo → **Settings → Actions → Runners → New self-hosted runner → Linux x64**. On the VM:
+
+```bash
+mkdir ~/actions-runner-backend && cd ~/actions-runner-backend
+curl -o runner.tar.gz -L <download URL from GitHub>
+tar xzf runner.tar.gz
+./config.sh --url https://github.com/<you>/healthcare-backend --token <TOKEN>
+sudo ./svc.sh install vagrant
+sudo ./svc.sh start
+```
+Repeat with `actions-runner-frontend` for the frontend repo.
+
+> 📷 Screenshot: GitHub Runners page showing the runner **Idle**.
+
+### A6. Domain (optional)
+Cloudflare → DNS → add `A` record `health` → VM LAN IP, **DNS only** (grey cloud). Test: `dig +short health.kbsingh.com.np`.
+
+> 📷 Screenshot: the Cloudflare DNS record.
+
+---
+
+## Part B — Run and deploy the application
+
+### B1. Run locally
+```bash
+cd healthcare-backend
+npm ci
+npm test              # 15 tests
+npm run dev           # http://127.0.0.1:3000
+curl -i http://127.0.0.1:3000/api/health
+```
+
+> 📷 Screenshot: `npm test` all passing, and the health response.
+
+### B2. Deploy
+Push to `main`. The workflow runs: `npm ci` → syntax check → tests → rsync to `/opt/healthcare-backend` → `npm ci --omit=dev` → restart service → health check.
+
+```bash
+git add . && git commit -m "Deploy" && git push
+```
+
+> 📷 Screenshot: GitHub **Actions** run with all steps green.
+
+### B3. systemd
+```bash
+sudo systemctl status healthcare-backend
+sudo systemctl restart healthcare-backend
+sudo journalctl -u healthcare-backend -n 50 --no-pager
+```
+The service runs as a non-root user and listens on `127.0.0.1` only.
+
+```bash
+curl http://<VM-IP>/api/health        # works (via Nginx)
+curl http://<VM-IP>:3000/api/health   # must fail (not public)
+```
+
+> 📷 Screenshot: `systemctl status` showing active (running); the failed port-3000 request.
+
+### B4. Open the site
+Browse to `http://<VM-IP>/` or your domain.
+
+> 📷 Screenshot: homepage in the browser (address bar visible).
+
+---
+
+## Database and API
+
+Tables: `doctors`, `patients`, `appointments` (patient → many appointments ← doctor).
+
+Double booking is blocked by the database:
 ```sql
 CREATE UNIQUE INDEX ux_active_slot
   ON appointments (doctor_id, appointment_date, appointment_time)
   WHERE status <> 'Cancelled';
 ```
 
-Two simultaneous requests for the same slot cannot both succeed, and cancelling an appointment frees its slot.
-
-## API
-
-| Method | Endpoint | Description |
+| Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/api/health` | Health check |
-| GET | `/api/doctors` | List doctors (`?specialization=`, `?search=`, `?available=true`) |
-| GET | `/api/doctors/:id` | Doctor details (`?date=YYYY-MM-DD` adds free/booked slots for that day) |
-| GET | `/api/appointments` | List (`?search=` name/email, `?date=`, `?status=`, `?doctor_id=`) |
-| POST | `/api/appointments` | Create appointment |
-| PATCH | `/api/appointments/:id/status` | Body `{"status":"Confirmed"}` |
-| GET | `/api/departments` | Departments with doctor counts |
-| GET | `/api/stats` | Counts for the admin dashboard |
+| GET | `/api/doctors` | List (`?specialization=`, `?search=`, `?available=true`) |
+| GET | `/api/doctors/:id` | Details (`?date=` adds free slots) |
+| GET | `/api/appointments` | List (`?search=`, `?date=`, `?status=`) |
+| POST | `/api/appointments` | Book |
+| PATCH | `/api/appointments/:id/status` | Change status |
+| GET | `/api/departments` | Departments |
+| GET | `/api/stats` | Admin counts |
 
-Status codes: `200`, `201` created, `400` validation error, `404` not found, `409` conflict (slot taken / doctor unavailable / doctor not working that day), `500`.
+View data: `sudo -u healthcare sqlite3 /var/lib/healthcare/healthcare.db` then `.tables`.
 
-All SQL uses prepared statements with bound parameters.
+> 📷 Screenshot: ER diagram, or `.tables` and a `SELECT` in sqlite3.
 
-## Local development
+---
 
-```bash
-npm ci
-npm test               # 15 API tests (in-memory database)
-npm run dev            # API on http://127.0.0.1:3000, DB in ./dev.db
-```
+## Test checklist
 
-Frontend (second repo): `npm ci && npm run dev` — Vite proxies `/api` to port 3000.
+| # | Test | Expected |
+|---|---|---|
+| 1 | Open website | Homepage loads |
+| 2 | View / search doctors | Matching list |
+| 3 | Book appointment | Confirmation |
+| 4 | Empty form | Validation errors |
+| 5 | Past date | Rejected (400) |
+| 6 | Same slot twice | Rejected (409) |
+| 7 | My Appointments | Booking listed |
+| 8 | Admin changes status | Status updates |
+| 9 | Restart backend | API returns |
+| 10 | Reboot VM | App starts by itself |
+| 11 | Push frontend / backend change | Auto-deploy |
 
-## Server setup (Ubuntu 22.04/24.04 VM — one time)
+> 📷 Screenshot: one per row you demonstrate (booking confirmation, duplicate-slot error, admin status change).
 
-**Day 1–5 checklist.** Requirements: 2 CPU, 2 GB RAM, 20 GB disk.
-
-1. Clone both repos on the VM (any temp location) and run:
-   ```bash
-   sudo bash healthcare-backend/deploy/setup-server.sh
-   sudo bash healthcare-frontend/deploy/setup-nginx.sh
-   ```
-   This installs Git, Node.js 22, Nginx, creates the `healthcare` service user and `github-runner` user, creates the three directories with correct permissions, installs and enables `healthcare-backend.service`, grants the runner passwordless sudo for **only** the restart/reload/`nginx -t` commands, and opens only ports 22 and 80 in the firewall.
-
-2. Install the self-hosted runner **for each repo** (GitHub → repo → Settings → Actions → Runners → New self-hosted runner → Linux x64). Run the commands GitHub shows as the `github-runner` user:
-   ```bash
-   sudo -iu github-runner
-   mkdir actions-runner-backend && cd actions-runner-backend
-   # ...download + ./config.sh --url https://github.com/<you>/healthcare-backend --token <TOKEN>
-   sudo ./svc.sh install github-runner && sudo ./svc.sh start   # run svc.sh from a sudo-capable user
-   ```
-   Repeat in a separate folder (`actions-runner-frontend`) for the frontend repo. The workflows use `runs-on: [self-hosted, linux]`.
-
-3. Push to `main` in each repo. The pipelines deploy automatically.
-
-## CI/CD pipelines
-
-**Backend** (`.github/workflows/deploy.yml`): checkout → setup Node → `npm ci` → syntax check → API tests → rsync to `/opt/healthcare-backend` (database untouched, it lives in `/var/lib/healthcare`) → `npm ci --omit=dev` → restart service → verify `is-active` → `curl /api/health`.
-
-**Frontend**: checkout → setup Node → `npm ci` → lint → build → validate `dist/` → rsync to `/var/www/healthcare-frontend` → `nginx -t` → reload Nginx → check HTTP 200.
-
-**Secrets:** nothing sensitive is required today. If you add some (SMTP password, etc.), store them as GitHub Actions secrets and write them to `/etc/healthcare/backend.env` (loaded by the service through `EnvironmentFile`). Never commit credentials or `.db` files — `.gitignore` already excludes them.
-
-## systemd commands (for the demo)
-
-```bash
-sudo systemctl start healthcare-backend
-sudo systemctl stop healthcare-backend
-sudo systemctl restart healthcare-backend
-sudo systemctl status healthcare-backend
-sudo systemctl enable healthcare-backend
-sudo journalctl -u healthcare-backend -f
-```
-
-The unit runs as the non-root `healthcare` user, working directory `/opt/healthcare-backend`, `Restart=on-failure`, and can only write to `/var/lib/healthcare`.
-
-## Verification commands
-
-```bash
-curl -i http://127.0.0.1:3000/api/health        # direct to backend (on the VM)
-curl -i http://<VM-IP>/api/health               # through Nginx
-curl -i http://<VM-IP>:3000/api/health          # must FAIL from another machine (not public)
-ls -ld /var/www/healthcare-frontend /opt/healthcare-backend /var/lib/healthcare
-```
-
-## Test plan (Task 10)
-
-| # | Test case | Expected | How | Result |
-|---|---|---|---|---|
-| 1 | Open website | Homepage loads | Browse to `http://<VM-IP>/` | ☐ |
-| 2 | View doctors | List appears | Doctors page | ☐ |
-| 3 | Search specialization | Matching doctors | Type "Cardiology" | ☐ |
-| 4 | Book appointment | Created, confirmation shown | Book page | ☐ |
-| 5 | Incomplete form | Validation errors | Submit empty form | ☐ |
-| 6 | Past appointment | Rejected | API returns 400 (`npm test` covers it) | ☐ |
-| 7 | Occupied slot | Rejected | Book same slot twice → 409 | ☐ |
-| 8 | My Appointments | Saved appointments shown | My Appointments page | ☐ |
-| 9 | Update status | Status changes | Admin page dropdown | ☐ |
-| 10 | Restart backend | API returns | `sudo systemctl restart healthcare-backend` then `curl /api/health` | ☐ |
-| 11 | Reboot VM | Auto-starts | `sudo reboot`, then open site | ☐ |
-| 12 | Push frontend change | Auto deploy | Edit text, push, watch Actions | ☐ |
-| 13 | Push backend change | Auto deploy | Edit, push, watch Actions | ☐ |
-
-Automated coverage: `npm test` runs 15 API tests covering rows 3–9 at the API level (validation, past dates, duplicate slots, status updates, SQL-injection input, unavailable doctors). Rows 10–13 must be done on your VM — tick the Result column and add screenshots as you go.
+---
 
 ## Troubleshooting
 
-| Symptom | Root cause | Fix |
-|---|---|---|
-| `502 Bad Gateway` on `/api/...` | Backend not running or crashed | `sudo systemctl status healthcare-backend`; `sudo journalctl -u healthcare-backend -n 50`; restart |
-| Service fails with `EACCES` / "unable to open database file" | `/var/lib/healthcare` not owned by `healthcare`, or unit lost `ReadWritePaths` | `sudo chown -R healthcare:healthcare /var/lib/healthcare && sudo chmod 750 /var/lib/healthcare` |
-| Deploy step fails: `sudo: a password is required` | Runner user missing sudoers entry | Re-run `setup-server.sh`; check `/etc/sudoers.d/healthcare-deploy` |
-| `npm ci --omit=dev` fails building `better-sqlite3` | Missing build tools or no network to GitHub releases | `sudo apt-get install -y build-essential python3`; check VM internet access |
-| Refreshing `/doctors` shows Nginx 404 | Missing SPA fallback | Keep `try_files $uri $uri/ /index.html;` in `location /` |
-| Workflow stays "Queued" | Runner offline or not registered for that repo | `sudo ./svc.sh status` in the runner folder; each repo needs its own runner |
-| Website shows old version after deploy | Browser cache | Hard refresh; `index.html` is served with `no-cache`, assets are hashed |
-| Port 3000 reachable from outside | `HOST` not loopback / firewall open | Keep `HOST=127.0.0.1` in the unit; `sudo ufw status` must not list 3000 |
-
-## Bonus ideas (optional)
-
-Docker Compose, HTTPS via Let's Encrypt (`certbot --nginx`), PostgreSQL, Prometheus/Grafana, database backups (`sqlite3 healthcare.db ".backup backup.db"` on a cron), staging environment.
+| Problem | Fix |
+|---|---|
+| Git "empty ident name" | Set `user.name` and `user.email` |
+| `git status` shows your whole home folder | `rm -rf ~/.git`, run `git init` inside the project |
+| `./config.sh: No such file` | Download and extract the runner first |
+| `rsync: Permission denied` in deploy | `sudo RUNNER_USER=vagrant bash deploy/setup-server.sh` |
+| `sudo: a password is required` | Re-run `setup-server.sh` (sudoers file) |
+| 502 on `/api` | `systemctl status healthcare-backend`, check `journalctl` |
+| `unable to open database file` | `sudo chown -R healthcare:healthcare /var/lib/healthcare` |
+| Refresh on `/doctors` gives 404 | Keep `try_files $uri $uri/ /index.html;` in Nginx |
+| Workflow stuck "Queued" | Runner offline; each repo needs its own runner |
+| Phone can't open site | Same Wi-Fi + bridged VM network |

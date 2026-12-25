@@ -53,7 +53,83 @@ git clone git@github.com:<you>/healthcare-frontend.git
 ```
 (Set up Git first: `git config --global user.name "…"` and `user.email "…"`, add your SSH key to GitHub, test with `ssh -T git@github.com`.)
 
-### A4. Prepare the server (run once)
+### A4.Update Ubuntu
+
+Refresh the package list and upgrade existing packages:
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+```
+
+## Install Required Packages
+
+Install Nginx, cURL, Git, Unzip, and essential build tools:
+
+```bash
+sudo apt install -y \
+  nginx \
+  curl \
+  git \
+  unzip \
+  build-essential
+```
+
+## Install Node.js 22 LTS
+
+Add the NodeSource repository for Node.js 22.x and install it:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs
+```
+
+## Verify Installations
+
+Confirm that Node.js, npm, Git, and Nginx are installed correctly:
+
+```bash
+node -v
+npm -v
+git --version
+nginx -v
+```
+
+## Create Application Directories
+
+Create the directories for the frontend/static files, backend code, and application data:
+
+```bash
+sudo mkdir -p /var/www/healthcare
+sudo mkdir -p /opt/healthcare-backend
+sudo mkdir -p /var/lib/healthcare
+```
+
+##  Create a Dedicated Deployment Account
+
+Create a system user and group named `deploy` with its home directory at `/opt/healthcare`:
+
+```bash
+sudo adduser --system \
+  --group \
+  --home /opt/healthcare \
+  deploy
+```
+
+## Assign Directory Ownership
+
+Grant the `deploy` user ownership of the application directories:
+
+```bash
+sudo chown -R deploy:deploy /var/www/healthcare
+sudo chown -R deploy:deploy /opt/healthcare-backend
+sudo chown -R deploy:deploy /var/lib/healthcare
+```
+
+> **Note:** For this lab, keep the Nginx document root (`/var/www/healthcare`) readable by the Nginx worker process.
+
+
+## A4 or Prepare the server (run once) Automated
 ```bash
 sudo RUNNER_USER=vagrant bash healthcare-backend/deploy/setup-server.sh
 sudo bash healthcare-frontend/deploy/setup-nginx.sh

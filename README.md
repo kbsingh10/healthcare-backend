@@ -14,8 +14,7 @@ Browser → Nginx :80 ─┬─ /      → React build   (/var/www/healthcare-fr
 GitHub push → GitHub Actions → self-hosted runner (on the VM) → deploy
 ```
 
-> 📷 Screenshot: architecture diagram (draw.io or Excalidraw).
-
+![home page](screenshots/pic1.png)
 ---
 
 ## Part A — Infrastructure setup
@@ -45,7 +44,7 @@ vagrant ssh
 ip -4 -o addr show        # note the LAN IP (192.168.x.x)
 ```
 
-> 📷 Screenshot: `vagrant up` finished, and the `ip` output.
+![home page](screenshots/pic2.png)
 
 ### A3. Get the code onto the VM
 ```bash
@@ -68,7 +67,7 @@ sudo ufw status
 sudo nginx -t
 ```
 
-> 📷 Screenshot: the three folders with owners, and `ufw status` (only 22 and 80).
+![home page](screenshots/pic3.png)
 
 ### A5. Install the GitHub runner (one per repo)
 GitHub → repo → **Settings → Actions → Runners → New self-hosted runner → Linux x64**. On the VM:
@@ -83,12 +82,11 @@ sudo ./svc.sh start
 ```
 Repeat with `actions-runner-frontend` for the frontend repo.
 
-> 📷 Screenshot: GitHub Runners page showing the runner **Idle**.
+![home page](screenshots/pic4.png)
 
 ### A6. Domain (optional)
 Cloudflare → DNS → add `A` record `health` → VM LAN IP, **DNS only** (grey cloud). Test: `dig +short health.kbsingh.com.np`.
 
-> 📷 Screenshot: the Cloudflare DNS record.
 
 ---
 
@@ -103,7 +101,7 @@ npm run dev           # http://127.0.0.1:3000
 curl -i http://127.0.0.1:3000/api/health
 ```
 
-> 📷 Screenshot: `npm test` all passing, and the health response.
+![home page](screenshots/pic5.png)
 
 ### B2. Deploy
 Push to `main`. The workflow runs: `npm ci` → syntax check → tests → rsync to `/opt/healthcare-backend` → `npm ci --omit=dev` → restart service → health check.
@@ -112,7 +110,7 @@ Push to `main`. The workflow runs: `npm ci` → syntax check → tests → rsync
 git add . && git commit -m "Deploy" && git push
 ```
 
-> 📷 Screenshot: GitHub **Actions** run with all steps green.
+![home page](screenshots/pic6.png)
 
 ### B3. systemd
 ```bash
@@ -127,12 +125,11 @@ curl http://<VM-IP>/api/health        # works (via Nginx)
 curl http://<VM-IP>:3000/api/health   # must fail (not public)
 ```
 
-> 📷 Screenshot: `systemctl status` showing active (running); the failed port-3000 request.
+![home page](screenshots/pic7.png)
 
 ### B4. Open the site
 Browse to `http://<VM-IP>/` or your domain.
 
-> 📷 Screenshot: homepage in the browser (address bar visible).
 
 ---
 
@@ -160,7 +157,7 @@ CREATE UNIQUE INDEX ux_active_slot
 
 View data: `sudo -u healthcare sqlite3 /var/lib/healthcare/healthcare.db` then `.tables`.
 
-> 📷 Screenshot: ER diagram, or `.tables` and a `SELECT` in sqlite3.
+![home page](screenshots/pic8.png)
 
 ---
 
@@ -180,7 +177,6 @@ View data: `sudo -u healthcare sqlite3 /var/lib/healthcare/healthcare.db` then `
 | 10 | Reboot VM | App starts by itself |
 | 11 | Push frontend / backend change | Auto-deploy |
 
-> 📷 Screenshot: one per row you demonstrate (booking confirmation, duplicate-slot error, admin status change).
 
 ---
 
